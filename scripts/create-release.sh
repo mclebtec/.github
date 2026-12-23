@@ -1,5 +1,16 @@
 #!/bin/bash
 # Create a GitHub Release with links to artifacts in GCP Artifact Registry
+#
+# Required env:
+#   NEW_VERSION, GITHUB_TOKEN, GITHUB_REPOSITORY
+# Optional env:
+#   REPO_URL — Maven Artifact Registry URL (included in release body when set)
+#   DOCKER_REGISTRY, DOCKER_REPOSITORY — Docker Artifact Registry coordinates
+#   DOCKER_IMAGES — comma-separated image names (whitespace around each item trimmed).
+#     When set and non-empty, each image is listed as:
+#       ${DOCKER_REGISTRY}/${DOCKER_REPOSITORY}/${image}:${NEW_VERSION}
+#     When unset or empty, preserves single-image tag:
+#       ${DOCKER_REGISTRY}/${DOCKER_REPOSITORY}:${NEW_VERSION}
 
 set -e
 
@@ -50,26 +61,87 @@ EOF
   fi
 fi
 
-# Add Docker image link if available
+# Trim leading/trailing whitespace from a value (bash-only; no external tools).
+trim_ws() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "${s}"
+}
+
+# Add Docker image link(s) if available
 if [ -n "${DOCKER_REGISTRY}" ] && [ -n "${DOCKER_REPOSITORY}" ]; then
-  IMAGE_TAG="${DOCKER_REGISTRY}/${DOCKER_REPOSITORY}:${NEW_VERSION}"
   cat >> "${RELEASE_NOTES_FILE}" << EOF
 ### Docker Images
 Docker images are available in GCP Artifact Registry:
+EOF
+
+  if [ -n "${DOCKER_IMAGES:-}" ]; then
+    # Multi-image: DOCKER_IMAGES is a comma-separated list of image names.
+    # Emit one Image + Pull command pair per name.
+    _docker_images_csv="${DOCKER_IMAGES}"
+    while [ -n "${_docker_images_csv}" ]; do
+      case "${_docker_images_csv}" in
+        *,*)
+          _raw_image="${_docker_images_csv%%,*}"
+          _docker_images_csv="${_docker_images_csv#*,}"
+          ;;
+        *)
+          _raw_image="${_docker_images_csv}"
+          _docker_images_csv=""
+          ;;
+      esac
+      _image="$(trim_ws "${_raw_image}")"
+      if [ -z "${_image}" ]; then
+        continue
+      fi
+      IMAGE_TAG="${DOCKER_REGISTRY}/${DOCKER_REPOSITORY}/${_image}:${NEW_VERSION}"
+      cat >> "${RELEASE_NOTES_FILE}" << EOF
+- Image: \`${IMAGE_TAG}\`
+- Pull command: \`docker pull ${IMAGE_TAG}\`
+EOF
+    done
+    unset _docker_images_csv _raw_image _image IMAGE_TAG
+
+    cat >> "${RELEASE_NOTES_FILE}" << EOF
+
+EOF
+
+    # Console link for the Docker repository (project/repo under the registry host).
+    if echo "${DOCKER_REGISTRY}" | grep -q "\.pkg\.dev"; then
+      # Host form: {location}-docker.pkg.dev (location may include hyphens).
+      REGION=$(echo "${DOCKER_REGISTRY}" | sed -n 's|^\(.*\)-docker\.pkg\.dev$|\1|p')
+      if [ -z "${REGION}" ]; then
+        REGION=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*//\([^.]*\)\.pkg\.dev.*|\1|p')
+      fi
+      AR_PROJECT=$(echo "${DOCKER_REPOSITORY}" | cut -d'/' -f1)
+      AR_REPO=$(echo "${DOCKER_REPOSITORY}" | cut -d'/' -f2)
+      if [ -n "${REGION}" ] && [ -n "${AR_PROJECT}" ] && [ -n "${AR_REPO}" ]; then
+        cat >> "${RELEASE_NOTES_FILE}" << EOF
+View in [GCP Artifact Registry](https://console.cloud.google.com/artifacts/docker/${REGION}/${AR_PROJECT}/${AR_REPO})
+
+EOF
+      fi
+    fi
+  else
+    # Single-image (backwards-compatible): registry/repository:version
+    IMAGE_TAG="${DOCKER_REGISTRY}/${DOCKER_REPOSITORY}:${NEW_VERSION}"
+    cat >> "${RELEASE_NOTES_FILE}" << EOF
 - Image: \`${IMAGE_TAG}\`
 - Pull command: \`docker pull ${IMAGE_TAG}\`
 
 EOF
 
-  # Extract registry info for console link
-  if echo "${DOCKER_REGISTRY}" | grep -q "\.pkg\.dev"; then
-    REGION=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*//\([^.]*\)\.pkg\.dev.*|\1|p')
-    REPO_PATH=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*pkg\.dev/\([^/]*\)/\([^/]*\)/.*|\1/\2|p')
-    REPO_NAME_ONLY=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*pkg\.dev/[^/]*/[^/]*/\([^/]*\)|\1|p')
-    cat >> "${RELEASE_NOTES_FILE}" << EOF
+    # Extract registry info for console link
+    if echo "${DOCKER_REGISTRY}" | grep -q "\.pkg\.dev"; then
+      REGION=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*//\([^.]*\)\.pkg\.dev.*|\1|p')
+      REPO_PATH=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*pkg\.dev/\([^/]*\)/\([^/]*\)/.*|\1/\2|p')
+      REPO_NAME_ONLY=$(echo "${DOCKER_REGISTRY}" | sed -n 's|.*pkg\.dev/[^/]*/[^/]*/\([^/]*\)|\1|p')
+      cat >> "${RELEASE_NOTES_FILE}" << EOF
 View in [GCP Artifact Registry](https://console.cloud.google.com/artifacts/docker/${REGION}/${REPO_PATH}/${REPO_NAME_ONLY})
 
 EOF
+    fi
   fi
 fi
 
