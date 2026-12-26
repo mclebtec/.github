@@ -66,6 +66,9 @@ runs:
     - name: Set up Cloud SDK
       if: (inputs.workload_identity_provider != '' && inputs.service_account_email != '') || inputs.gcp_credentials != ''
       uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      with:
+        # Already on GitHub-hosted runners; downloading it takes 20 to 30 seconds a run.
+        skip_install: true
 
     - name: Set up Helm
       shell: bash

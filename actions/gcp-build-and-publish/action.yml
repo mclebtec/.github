@@ -114,6 +114,9 @@ runs:
 
     - name: Set up Cloud SDK
       uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      with:
+        # Already on GitHub-hosted runners; downloading it takes 20 to 30 seconds a run.
+        skip_install: true
 
     # Maven ~/.m2/repository cache is owned by the caller workflow (setup-java cache: maven
     # and/or actions/cache) to avoid duplicate keys and failed cache saves.
